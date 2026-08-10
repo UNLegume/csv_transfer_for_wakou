@@ -229,6 +229,96 @@ async def test_fetch_orders_converts_shopify_data_and_uses_configured_version() 
 
 
 @pytest.mark.asyncio
+async def test_fetch_orders_keeps_missing_phone_for_address_validation() -> None:
+    node = order_node(
+        "gid://shopify/Order/missing-phone",
+        [line_item("1", carrier="yamato")],
+    )
+    shipping_address = node["shippingAddress"]
+    assert isinstance(shipping_address, dict)
+    shipping_address["phone"] = None
+    billing_address = node["billingAddress"]
+    assert isinstance(billing_address, dict)
+    billing_address["phone"] = None
+    responses = Responses(
+        (
+            200,
+            {
+                "data": {
+                    "orders": {
+                        "nodes": [node],
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    }
+                }
+            },
+        )
+    )
+    client = ShopifyClient(
+        "example.myshopify.com",
+        "secret",
+        transport=httpx.MockTransport(responses),
+    )
+
+    orders = await client.fetch_orders(
+        date(2026, 8, 1), date(2026, 8, 2), shipping_date=date(2026, 8, 4)
+    )
+
+    assert len(orders) == 1
+    assert orders[0].shipping_address.phone == ""
+    assert orders[0].billing_address is not None
+    assert orders[0].billing_address.phone == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("phone_is_present", "phone"),
+    [
+        (False, None),
+        (True, 123),
+        (True, False),
+        (True, []),
+        (True, {}),
+    ],
+)
+async def test_fetch_orders_rejects_missing_or_invalid_phone_types(
+    phone_is_present: bool, phone: object
+) -> None:
+    node = order_node(
+        "gid://shopify/Order/invalid-phone",
+        [line_item("1", carrier="yamato")],
+    )
+    shipping_address = node["shippingAddress"]
+    assert isinstance(shipping_address, dict)
+    if phone_is_present:
+        shipping_address["phone"] = phone
+    else:
+        shipping_address.pop("phone")
+    responses = Responses(
+        (
+            200,
+            {
+                "data": {
+                    "orders": {
+                        "nodes": [node],
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    }
+                }
+            },
+        )
+    )
+    client = ShopifyClient(
+        "example.myshopify.com",
+        "secret",
+        transport=httpx.MockTransport(responses),
+    )
+
+    with pytest.raises(ShopifyGraphQLError, match="order.shippingAddress.phone"):
+        await client.fetch_orders(
+            date(2026, 8, 1), date(2026, 8, 2), shipping_date=date(2026, 8, 4)
+        )
+
+
+@pytest.mark.asyncio
 async def test_fetch_orders_paginates_orders_and_each_orders_line_items() -> None:
     first = order_node(
         "gid://shopify/Order/1",

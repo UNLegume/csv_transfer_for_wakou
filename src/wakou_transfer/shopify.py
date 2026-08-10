@@ -392,6 +392,12 @@ def _cursor(page_info: Mapping[str, Any]) -> str | None:
 
 def _to_address(value: object, path: str) -> Address:
     raw = _mapping(value, path)
+    raw_phone = raw.get("phone")
+    phone = (
+        ""
+        if "phone" in raw and raw_phone is None
+        else _string(raw_phone, f"{path}.phone")
+    )
     address1 = "".join(
         str(raw.get(part) or "") for part in ("province", "city", "address1")
     )
@@ -400,7 +406,7 @@ def _to_address(value: object, path: str) -> Address:
         postal_code=_string(raw.get("zip"), f"{path}.zip"),
         address1=address1,
         address2=str(raw.get("address2") or ""),
-        phone=_string(raw.get("phone"), f"{path}.phone"),
+        phone=phone,
     )
 
 
