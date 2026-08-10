@@ -129,10 +129,6 @@ def _preview_order(
             {"field": "created_at", "code": "required", "reason": "受注日がありません"}
         )
     for item in order.line_items:
-        if not item.sku:
-            sales_errors.append(
-                {"field": "sku", "code": "required", "reason": "商品コード（SKU）が空です"}
-            )
         if item.unit_price is None:
             sales_errors.append(
                 {"field": "unit_price", "code": "required", "reason": "商品単価がありません"}
@@ -289,8 +285,6 @@ def create_app(
             sales_errors = [issue for issue in sales_issues if issue.severity is Severity.ERROR]
             if sales_errors:
                 raise HTTPException(422, f"{order.order_number}: {sales_errors[0].reason}")
-            if any(not item.sku for item in order.line_items):
-                raise HTTPException(422, f"{order.order_number}: 商品コード（SKU）が空です")
             if order.created_at is None:
                 raise HTTPException(422, f"{order.order_number}: 受注日がありません")
             if any(item.unit_price is None for item in order.line_items):

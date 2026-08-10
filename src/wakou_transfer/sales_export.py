@@ -137,8 +137,6 @@ def _address_columns(address: Address) -> list[str]:
 
 
 def _row(order: ShippingOrder, item: LineItem) -> list[str]:
-    if not item.sku:
-        raise SalesExportError(f"注文 {order.order_number} の商品コード(SKU)が空です")
     carrier_kind = item.carrier
     carrier = _CARRIER_NAMES.get(carrier_kind) if carrier_kind is not None else None
     if carrier is None:

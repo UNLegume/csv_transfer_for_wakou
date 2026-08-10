@@ -126,7 +126,9 @@ async def test_bundle_omits_empty_carrier_and_applies_manual_carrier_to_sales(
 
 
 @pytest.mark.asyncio
-async def test_preview_and_bundle_reject_blank_sku_with_japanese_reason(tmp_path: Path) -> None:
+async def test_preview_and_bundle_export_blank_sku_as_empty_sales_product_code(
+    tmp_path: Path,
+) -> None:
     orders = (make_order(1, Carrier.YAMATO, sku=""),)
     async with client_for(
         create_app(config(), FakeShopifyClient(orders), ExportHistory(tmp_path / "history.sqlite3"))
@@ -146,9 +148,14 @@ async def test_preview_and_bundle_reject_blank_sku_with_japanese_reason(tmp_path
             json={"preview_id": preview["preview_id"], "order_ids": ["order-1"]},
         )
 
-    assert preview["orders"][0]["errors"][0]["reason"] == "商品コード（SKU）が空です"
-    assert response.status_code == 422
-    assert "SKU" in response.json()["detail"]
+    assert preview["orders"][0]["errors"] == []
+    assert response.status_code == 200
+    members = zip_members(response.content)
+    sales = next(value for name, value in members.items() if name.startswith("販売データ_"))
+    rows = list(csv.reader(io.StringIO(sales.decode("cp932"))))
+    assert all(len(row) == 90 for row in rows)
+    product_code_index = rows[0].index("商品コード")
+    assert rows[1][product_code_index] == ""
 
 
 @pytest.mark.asyncio

@@ -189,6 +189,16 @@ def test_exports_one_90_column_row_per_line_item_without_trailing_blank_row() ->
     assert not payload.endswith(b"\r\n\r\n")
 
 
+def test_exports_blank_sku_as_empty_product_code_without_generating_a_substitute() -> None:
+    result = rows(export_sales_csv([make_order(sku="")]))
+
+    assert all(len(row) == 90 for row in result)
+    first = dict(zip(result[0], result[1], strict=True))
+    second = dict(zip(result[0], result[2], strict=True))
+    assert first["商品コード"] == ""
+    assert second["商品コード"] == "SKU-2"
+
+
 def test_uses_shipping_address_when_billing_address_is_absent() -> None:
     order = make_order().model_copy(update={"billing_address": None})
     result = rows(export_sales_csv([order]))
@@ -199,7 +209,6 @@ def test_uses_shipping_address_when_billing_address_is_absent() -> None:
 @pytest.mark.parametrize(
     ("order", "message"),
     [
-        (make_order(sku=""), "商品コード"),
         (make_order(carrier=Carrier.NEEDS_REVIEW), "発送方法"),
     ],
 )
