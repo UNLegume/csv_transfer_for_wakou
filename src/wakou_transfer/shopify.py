@@ -18,6 +18,60 @@ METAFIELD_NAMESPACE: Final = "delivery"
 CARRIER_METAFIELD_KEY: Final = "carrier"
 MAX_QUANTITY_METAFIELD_KEY: Final = "yamato_max_quantity"
 
+_JAPANESE_PREFECTURE_NAMES: Final = (
+    "北海道",
+    "青森県",
+    "岩手県",
+    "宮城県",
+    "秋田県",
+    "山形県",
+    "福島県",
+    "茨城県",
+    "栃木県",
+    "群馬県",
+    "埼玉県",
+    "千葉県",
+    "東京都",
+    "神奈川県",
+    "新潟県",
+    "富山県",
+    "石川県",
+    "福井県",
+    "山梨県",
+    "長野県",
+    "岐阜県",
+    "静岡県",
+    "愛知県",
+    "三重県",
+    "滋賀県",
+    "京都府",
+    "大阪府",
+    "兵庫県",
+    "奈良県",
+    "和歌山県",
+    "鳥取県",
+    "島根県",
+    "岡山県",
+    "広島県",
+    "山口県",
+    "徳島県",
+    "香川県",
+    "愛媛県",
+    "高知県",
+    "福岡県",
+    "佐賀県",
+    "長崎県",
+    "熊本県",
+    "大分県",
+    "宮崎県",
+    "鹿児島県",
+    "沖縄県",
+)
+_JAPANESE_PREFECTURES: Final = {
+    f"JP-{index:02d}": name
+    for index, name in enumerate(_JAPANESE_PREFECTURE_NAMES, start=1)
+}
+
 _STATUS_PATTERN = re.compile(r"^[a-z_]+$")
 
 
@@ -133,8 +187,8 @@ query Orders($query: String!, $after: String) {{
   orders(first: 100, after: $after, query: $query, sortKey: CREATED_AT) {{
     nodes {{
       id name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus
-      shippingAddress {{ name zip province city address1 address2 phone }}
-      billingAddress {{ name zip province city address1 address2 phone }}
+      shippingAddress {{ name zip province provinceCode city address1 address2 phone }}
+      billingAddress {{ name zip province provinceCode city address1 address2 phone }}
       currentTotalPriceSet {{ shopMoney {{ amount currencyCode }} }}
       lineItems(first: 100) {{ {_LINE_ITEM_FIELDS} }}
     }}
@@ -398,8 +452,18 @@ def _to_address(value: object, path: str) -> Address:
         if "phone" in raw and raw_phone is None
         else _string(raw_phone, f"{path}.phone")
     )
+    province_code = raw.get("provinceCode")
+    province = (
+        _JAPANESE_PREFECTURES.get(province_code)
+        if isinstance(province_code, str)
+        else None
+    )
     address1 = "".join(
-        str(raw.get(part) or "") for part in ("province", "city", "address1")
+        (
+            province or str(raw.get("province") or ""),
+            str(raw.get("city") or ""),
+            str(raw.get("address1") or ""),
+        )
     )
     return Address(
         name=_string(raw.get("name"), f"{path}.name"),

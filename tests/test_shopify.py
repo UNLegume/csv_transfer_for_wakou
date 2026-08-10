@@ -5,7 +5,7 @@ from datetime import date
 import httpx
 import pytest
 
-from wakou_transfer.domain import Carrier
+from wakou_transfer.domain import Carrier, ShippingOrder
 from wakou_transfer.shopify import (
     DEFAULT_API_VERSION,
     ShopifyClient,
@@ -90,6 +90,32 @@ class Responses:
         self.requests.append(request)
         status, payload = next(self.payloads)
         return httpx.Response(status, json=payload, request=request)
+
+
+async def fetch_single_order(node: dict[str, object]) -> ShippingOrder:
+    responses = Responses(
+        (
+            200,
+            {
+                "data": {
+                    "orders": {
+                        "nodes": [node],
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    }
+                }
+            },
+        )
+    )
+    client = ShopifyClient(
+        "example.myshopify.com",
+        "secret",
+        transport=httpx.MockTransport(responses),
+    )
+    orders = await client.fetch_orders(
+        date(2026, 8, 1), date(2026, 8, 2), shipping_date=date(2026, 8, 4)
+    )
+    assert len(orders) == 1
+    return orders[0]
 
 
 @pytest.mark.asyncio
@@ -221,6 +247,7 @@ async def test_fetch_orders_converts_shopify_data_and_uses_configured_version() 
     query = json.loads(responses.requests[0].content)["query"]
     assert 'namespace: "delivery", key: "carrier"' in query
     assert 'namespace: "delivery", key: "yamato_max_quantity"' in query
+    assert "provinceCode" in query
     variables = json.loads(responses.requests[0].content)["variables"]
     assert variables["query"] == (
         "created_at:>=2026-08-01 created_at:<=2026-08-02 financial_status:paid "
@@ -267,6 +294,117 @@ async def test_fetch_orders_keeps_missing_phone_for_address_validation() -> None
     assert orders[0].shipping_address.phone == ""
     assert orders[0].billing_address is not None
     assert orders[0].billing_address.phone == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("province_code", "expected_prefecture"),
+    [
+        ("JP-01", "北海道"),
+        ("JP-02", "青森県"),
+        ("JP-03", "岩手県"),
+        ("JP-04", "宮城県"),
+        ("JP-05", "秋田県"),
+        ("JP-06", "山形県"),
+        ("JP-07", "福島県"),
+        ("JP-08", "茨城県"),
+        ("JP-09", "栃木県"),
+        ("JP-10", "群馬県"),
+        ("JP-11", "埼玉県"),
+        ("JP-12", "千葉県"),
+        ("JP-13", "東京都"),
+        ("JP-14", "神奈川県"),
+        ("JP-15", "新潟県"),
+        ("JP-16", "富山県"),
+        ("JP-17", "石川県"),
+        ("JP-18", "福井県"),
+        ("JP-19", "山梨県"),
+        ("JP-20", "長野県"),
+        ("JP-21", "岐阜県"),
+        ("JP-22", "静岡県"),
+        ("JP-23", "愛知県"),
+        ("JP-24", "三重県"),
+        ("JP-25", "滋賀県"),
+        ("JP-26", "京都府"),
+        ("JP-27", "大阪府"),
+        ("JP-28", "兵庫県"),
+        ("JP-29", "奈良県"),
+        ("JP-30", "和歌山県"),
+        ("JP-31", "鳥取県"),
+        ("JP-32", "島根県"),
+        ("JP-33", "岡山県"),
+        ("JP-34", "広島県"),
+        ("JP-35", "山口県"),
+        ("JP-36", "徳島県"),
+        ("JP-37", "香川県"),
+        ("JP-38", "愛媛県"),
+        ("JP-39", "高知県"),
+        ("JP-40", "福岡県"),
+        ("JP-41", "佐賀県"),
+        ("JP-42", "長崎県"),
+        ("JP-43", "熊本県"),
+        ("JP-44", "大分県"),
+        ("JP-45", "宮崎県"),
+        ("JP-46", "鹿児島県"),
+        ("JP-47", "沖縄県"),
+    ],
+)
+async def test_fetch_orders_maps_all_jp_province_codes(
+    province_code: str, expected_prefecture: str
+) -> None:
+    node = order_node(
+        "gid://shopify/Order/japanese-prefecture",
+        [line_item("1", carrier="yamato")],
+    )
+    shipping_address = node["shippingAddress"]
+    assert isinstance(shipping_address, dict)
+    shipping_address["province"] = "Shopify localized province"
+    shipping_address["provinceCode"] = province_code
+
+    order = await fetch_single_order(node)
+
+    assert order.shipping_address.address1.startswith(expected_prefecture)
+    order.shipping_address.address1.encode("cp932")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("province_code", [None, "US-CA"])
+async def test_fetch_orders_falls_back_and_preserves_other_address_fields(
+    province_code: str | None,
+) -> None:
+    node = order_node(
+        "gid://shopify/Order/address-fallback",
+        [line_item("1", carrier="yamato")],
+    )
+    shipping_address = node["shippingAddress"]
+    assert isinstance(shipping_address, dict)
+    shipping_address.update(
+        {
+            "name": "Shipping Name",
+            "zip": "90210",
+            "province": "California",
+            "city": "Los Angeles",
+            "address1": "1 Main Street",
+            "address2": "Suite 2",
+            "phone": "0123456789",
+        }
+    )
+    if province_code is not None:
+        shipping_address["provinceCode"] = province_code
+    billing_address = node["billingAddress"]
+    assert isinstance(billing_address, dict)
+    billing_address["province"] = "Okinawa"
+    billing_address["provinceCode"] = "JP-47"
+
+    order = await fetch_single_order(node)
+
+    assert order.shipping_address.name == "Shipping Name"
+    assert order.shipping_address.postal_code == "90210"
+    assert order.shipping_address.address1 == "CaliforniaLos Angeles1 Main Street"
+    assert order.shipping_address.address2 == "Suite 2"
+    assert order.shipping_address.phone == "0123456789"
+    assert order.billing_address is not None
+    assert order.billing_address.address1.startswith("沖縄県")
 
 
 @pytest.mark.asyncio
