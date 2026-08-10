@@ -59,7 +59,7 @@ def validate_address(
         error("postal_code", "invalid_format", "郵便番号は7桁で入力してください")
 
     phone = normalize_phone(address.phone)
-    if not re.fullmatch(r"0\d{9,10}", phone):
+    if phone and not re.fullmatch(r"0\d{9,10}", phone):
         error("phone", "invalid_format", "電話番号を国内形式の10桁または11桁で入力してください")
 
     for field, value, maximum in (

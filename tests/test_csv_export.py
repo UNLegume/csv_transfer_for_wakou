@@ -221,6 +221,25 @@ def test_sagawa_uses_shipping_address_when_billing_address_is_missing() -> None:
     assert row["受注者電話番号"] == row["お届け先電話"]
 
 
+def test_exports_blank_shipping_phone_for_both_carriers() -> None:
+    original = order()
+    blank_phone = original.model_copy(
+        update={
+            "shipping_address": original.shipping_address.model_copy(
+                update={"phone": ""}
+            )
+        }
+    )
+
+    sagawa_rows = decoded_rows(export_sagawa_csv([blank_phone], config()))
+    sagawa = dict(zip(sagawa_rows[0], sagawa_rows[1], strict=True))
+    assert sagawa["お届け先電話"] == ""
+
+    yamato_rows = decoded_rows(export_yamato_csv([blank_phone], config()))
+    yamato = dict(zip(yamato_rows[0], yamato_rows[1], strict=True))
+    assert yamato["届け先電話番号"] == ""
+
+
 def test_sagawa_contract_values_are_configurable() -> None:
     base = config()
     custom = base.model_copy(
