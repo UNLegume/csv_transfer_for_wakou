@@ -14,10 +14,10 @@
     .form-grid{display:grid;grid-template-columns:repeat(3,minmax(150px,1fr)) auto;gap:14px;align-items:end}label{display:grid;gap:7px;font-size:13px;font-weight:600}input,select{height:42px;border:1px solid #cbd5e1;border-radius:10px;padding:0 12px;font:inherit;background:#fff;color:var(--ink)}input:focus,select:focus{outline:3px solid rgba(27,97,201,.14);border-color:var(--blue)}
     button{height:42px;border:0;border-radius:11px;padding:0 18px;font-weight:650;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.primary{background:var(--blue);color:#fff}.secondary{background:#eef4ff;color:#174ea6}.dark{background:#181d26;color:#fff}
     .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}.metric{background:#fff;border:1px solid var(--line);border-radius:16px;padding:17px}.metric span{font-size:12px;color:var(--muted)}.metric strong{display:block;font-size:26px;margin-top:5px}
-    .toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}.toolbar h2{font-size:18px;margin:0}.reexport{width:230px}
+    .toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}.toolbar h2{font-size:18px;margin:0}.invalid-summary{margin-top:8px;color:var(--danger);font-size:12px}.reexport{width:230px}
     .export-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px;margin:0 0 14px;background:#f8fafc;border:1px solid var(--line);border-radius:14px}.selection-tools,.export-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.mini{height:36px;padding:0 12px;background:#fff;border:1px solid #cbd5e1;color:#334155}.selection-summary{font-size:13px;color:var(--muted);margin-left:4px}.export-actions button{min-width:170px}.count-pill{display:inline-grid;place-items:center;min-width:24px;height:24px;margin-left:8px;padding:0 7px;border-radius:999px;background:rgba(255,255,255,.22);font-size:12px}.secondary .count-pill{background:#dce8ff;color:#174ea6}
     .carrier-choice{display:inline-flex;padding:3px;background:#eef1f5;border-radius:10px;gap:3px}.carrier-choice label{display:block;cursor:pointer}.carrier-choice input{position:absolute;opacity:0;pointer-events:none}.carrier-choice span{display:block;padding:7px 11px;border-radius:8px;color:#64748b;font-size:12px;font-weight:700}.carrier-choice input:checked+span{background:#fff;color:#174ea6;box-shadow:0 1px 3px rgba(15,23,42,.15)}
-    .tabs{display:flex;gap:6px;margin:0 0 14px;padding:4px;background:#e9eef5;border-radius:13px;width:max-content}.tab-button{height:38px;background:transparent;color:#526071}.tab-button[aria-selected="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(15,23,42,.12)}.tab-panel[hidden]{display:none}.history-actions{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;flex-shrink:0}.history-actions input{width:180px;height:36px}.history-count{font-size:13px;color:var(--muted);white-space:nowrap}.history-more-wrap{display:flex;justify-content:center;margin-top:14px}.reexport-controls{display:grid;grid-template-columns:100px minmax(220px,1fr) auto;gap:8px;align-items:center;min-width:470px}.history-guidance{display:block;max-width:280px;line-height:1.5}
+    .tabs{display:flex;gap:6px;margin:0 0 14px;padding:4px;background:#e9eef5;border-radius:13px;width:max-content}.tab-button{height:38px;background:transparent;color:#526071}.tab-button[aria-selected="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(15,23,42,.12)}.tab-panel[hidden]{display:none}.history-actions{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;flex-shrink:0}.history-actions input{width:180px;height:36px}.history-count{font-size:13px;color:var(--muted);white-space:nowrap}.history-more-wrap{display:flex;justify-content:center;margin-top:14px}.reason-choices{display:flex;gap:10px;flex-wrap:wrap}.reason-choices label{display:flex;align-items:center;gap:5px;font-weight:500;cursor:pointer}.reason-choices input{width:auto;height:auto}.history-guidance{display:block;max-width:280px;line-height:1.5}
     .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:14px}table{width:100%;border-collapse:collapse;min-width:1060px}th{font-size:12px;text-align:left;color:#475569;background:var(--surface);padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap}td{padding:12px;border-bottom:1px solid #edf0f4;font-size:13px;vertical-align:top}tr:last-child td{border-bottom:0}.order-no{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700}.items{max-width:300px;color:#475569}.badge{display:inline-flex;border-radius:999px;padding:4px 8px;font-size:11px;font-weight:700}.ok{background:#ecfdf3;color:var(--success)}.warn{background:#fff7ed;color:var(--warning)}.error{background:#fef3f2;color:var(--danger)}.muted{color:var(--muted)}
     .notice{display:none;padding:13px 15px;border-radius:12px;margin-bottom:16px;font-size:13px}.notice.show{display:block}.notice.info{background:#eef4ff;color:#174ea6}.notice.bad{background:#fef3f2;color:var(--danger)}
     .empty{text-align:center;padding:48px;color:var(--muted)}.spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;margin-right:8px}@keyframes spin{to{transform:rotate(360deg)}}
@@ -48,18 +48,20 @@
     <div class="toolbar"><div><h2>未出力の注文</h2><div class="muted" style="font-size:12px;margin-top:4px">CSVはサーバーで生成された時点で出力済みとして記録されます。ダウンロードできなかった場合は「出力済み一覧」から再出力してください。</div></div></div>
     <div class="export-bar">
       <div class="selection-tools"><button id="selectYamato" class="mini">ヤマト候補を選択</button><button id="selectSagawa" class="mini">佐川候補を選択</button><button id="clearSelection" class="mini">選択解除</button><span id="selectionSummary" class="selection-summary">0件選択</span></div>
-      <div class="export-actions"><button id="yamatoExport" class="secondary" disabled>ヤマトCSVをダウンロード <span id="yamatoSelected" class="count-pill">0</span></button><button id="sagawaExport" class="dark" disabled>佐川CSVをダウンロード <span id="sagawaSelected" class="count-pill">0</span></button></div>
+      <div class="export-actions"><button id="bundleExport" class="dark" disabled>選択した注文をZIP一括ダウンロード <span id="bundleSelected" class="count-pill">0</span></button></div>
     </div>
+    <div id="invalidSummary" class="invalid-summary" hidden></div>
     <div class="table-wrap"><table><thead><tr><th><input id="selectAll" type="checkbox"></th><th>注文番号</th><th>配送先</th><th>商品</th><th>自動判定</th><th>出力先</th><th>検証状態</th></tr></thead><tbody id="ordersBody"><tr><td colspan="7" class="empty">条件を指定して注文を取得してください。</td></tr></tbody></table></div>
   </section>
   <section id="historyPanel" class="panel tab-panel" hidden>
-    <div class="toolbar"><div><h2>出力済み一覧</h2><div class="muted" style="font-size:12px;margin-top:4px">CSVをサーバーで生成した時点の記録です。氏名・住所・電話番号は保存していません。ダウンロードに失敗した場合は、対象期間の注文を取得してからここで再出力してください。</div></div><div class="history-actions"><input id="historySearch" aria-label="出力履歴の注文番号検索" placeholder="注文番号で検索"><button id="historySearchButton" class="mini">検索</button><span id="historyCount" class="history-count">0件</span><button id="historyRefresh" class="mini">更新</button></div></div>
-    <div class="table-wrap"><table><thead><tr><th>出力日時</th><th>注文番号</th><th>配送会社</th><th>再出力理由</th><th>再出力</th></tr></thead><tbody id="historyBody"><tr><td colspan="5" class="empty">出力履歴を読み込んでいます。</td></tr></tbody></table></div>
+    <div class="toolbar"><div><h2>出力済み一覧</h2><div class="muted" style="font-size:12px;margin-top:4px">ZIPをサーバーで生成した時点の記録です。氏名・住所・電話番号は保存していません。ブラウザ保存に失敗しても通常出力を繰り返さず、対象期間を再取得してここから再出力してください。</div></div><div class="history-actions"><input id="historySearch" aria-label="出力履歴の注文番号検索" placeholder="注文番号で検索"><button id="historySearchButton" class="mini">検索</button><span id="historyCount" class="history-count">0件</span><button id="historyRefresh" class="mini">更新</button></div></div>
+    <div class="export-bar"><div class="selection-tools"><span id="reexportSelectionSummary" class="selection-summary">0件選択</span><fieldset class="reason-choices"><legend>再出力理由（必須）</legend><label><input type="radio" name="reexportReason" value="ブラウザ保存失敗">ブラウザ保存失敗</label><label><input type="radio" name="reexportReason" value="配送会社取込失敗">配送会社取込失敗</label><label><input type="radio" name="reexportReason" value="ファイル紛失・破損">ファイル紛失・破損</label><label><input type="radio" name="reexportReason" value="内容確認のため">内容確認のため</label></fieldset></div><div class="export-actions"><button id="bundleReexport" class="dark" disabled>選択した注文をZIPで再出力</button></div></div>
+    <div class="table-wrap"><table><thead><tr><th>選択</th><th>出力日時</th><th>注文番号</th><th>配送会社</th><th>再出力理由</th><th>状態</th></tr></thead><tbody id="historyBody"><tr><td colspan="6" class="empty">出力履歴を読み込んでいます。</td></tr></tbody></table></div>
     <div class="history-more-wrap"><button id="historyMore" class="mini" hidden>さらに表示</button></div>
   </section>
 </main>
 <script>
-  const state={previewId:null,allOrders:[],orders:[],selectedIds:new Set(),destinations:new Map(),history:[],historyTotal:0,historyQuery:'',exporting:false};
+  const state={previewId:null,allOrders:[],orders:[],selectedIds:new Set(),destinations:new Map(),history:[],historyTotal:0,historyQuery:'',reexportIds:new Set(),exporting:false};
   const $=id=>document.getElementById(id);
   const today=new Date();
   const localDate=d=>{
@@ -88,6 +90,7 @@
   function setExportLoading(on){
     state.exporting=on;
     updateSelectionControls();
+    updateReexportControls();
     document.querySelectorAll('.reexport-button').forEach(button=>{button.disabled=on});
   }
 
@@ -107,10 +110,8 @@
     const yamato=selectedIdsForCarrier('yamato').length;
     const sagawa=selectedIdsForCarrier('sagawa').length;
     const undecided=selected-yamato-sagawa;
-    $('yamatoExport').disabled=state.exporting||yamato===0;
-    $('sagawaExport').disabled=state.exporting||sagawa===0;
-    $('yamatoSelected').textContent=yamato;
-    $('sagawaSelected').textContent=sagawa;
+    $('bundleExport').disabled=state.exporting||selected===0||undecided>0;
+    $('bundleSelected').textContent=selected;
     $('selectionSummary').textContent=`${selected}件選択（ヤマト ${yamato}・佐川 ${sagawa}${undecided?`・未指定 ${undecided}`:''}）`;
     const selectable=state.orders.filter(order=>order.errors.length===0);
     $('selectAll').checked=selectable.length>0&&selectable.every(order=>state.selectedIds.has(order.order_id));
@@ -123,6 +124,13 @@
     $('yamatoCount').textContent=state.orders.filter(order=>order.suggested_carrier==='yamato').length;
     $('sagawaCount').textContent=state.orders.filter(order=>order.suggested_carrier==='sagawa').length;
     $('reviewCount').textContent=state.orders.filter(order=>order.suggested_carrier==='needs_review'||order.errors.length).length;
+    const reasons=new Map();
+    state.orders.forEach(order=>{
+      new Set(order.errors.map(error=>error.reason)).forEach(reason=>reasons.set(reason,(reasons.get(reason)||0)+1));
+    });
+    const invalid=$('invalidSummary');
+    invalid.hidden=reasons.size===0;
+    invalid.textContent=reasons.size?`出力不可: ${[...reasons].map(([reason,count])=>`${reason} ${count}件`).join('／')}`:'';
   }
 
   function renderOrders(){
@@ -199,6 +207,7 @@
     state.allOrders=data.orders;
     state.orders=state.allOrders.filter(order=>!order.already_exported);
     state.selectedIds.clear();
+    state.reexportIds.clear();
     state.destinations.clear();
     state.orders.forEach(order=>{
       if(order.suggested_carrier==='yamato'||order.suggested_carrier==='sagawa'){
@@ -238,13 +247,22 @@
     if(!state.history.length){
       const row=body.insertRow();
       const cell=row.insertCell();
-      cell.colSpan=5;
+      cell.colSpan=6;
       cell.className='empty';
       cell.textContent='出力履歴はありません。';
       return;
     }
     state.history.forEach(record=>{
       const row=body.insertRow();
+      const selection=row.insertCell();
+      const check=document.createElement('input');
+      check.type='checkbox';
+      check.className='reexport-check';
+      check.dataset.id=record.order_id;
+      const order=state.allOrders.find(candidate=>candidate.order_id===record.order_id);
+      check.disabled=!order||order.errors.length>0;
+      check.checked=state.reexportIds.has(record.order_id);
+      selection.append(check);
       const exportedAt=row.insertCell();
       exportedAt.textContent=new Intl.DateTimeFormat('ja-JP',{dateStyle:'medium',timeStyle:'short'}).format(new Date(record.exported_at));
       const number=row.insertCell();
@@ -253,7 +271,6 @@
       row.insertCell().append(badge(record.carrier==='yamato'?'ヤマト':'佐川',record.carrier==='yamato'?'ok':'warn'));
       row.insertCell().textContent=record.reexport_reason||'—';
       const action=row.insertCell();
-      const order=state.allOrders.find(candidate=>candidate.order_id===record.order_id);
       if(!order){
         const guidance=document.createElement('span');
         guidance.className='muted history-guidance';
@@ -261,28 +278,14 @@
         action.append(guidance);
         return;
       }
-      const controls=document.createElement('div');
-      controls.className='reexport-controls';
-      const carrier=document.createElement('select');
-      carrier.setAttribute('aria-label',`${record.order_number}の再出力先`);
-      [['yamato','ヤマト'],['sagawa','佐川']].forEach(([value,text])=>{
-        const option=document.createElement('option');
-        option.value=value;
-        option.textContent=text;
-        option.selected=value===record.carrier;
-        carrier.append(option);
-      });
-      const reason=document.createElement('input');
-      reason.placeholder='再出力理由（必須）';
-      reason.setAttribute('aria-label',`${record.order_number}の再出力理由`);
-      const button=document.createElement('button');
-      button.className='mini reexport-button';
-      button.textContent='再出力';
-      button.disabled=state.exporting;
-      button.addEventListener('click',()=>reexportCsv(record,order,carrier.value,reason.value));
-      controls.append(carrier,reason,button);
-      action.append(controls);
+      action.textContent=order.errors.length?'検証エラーのため再出力不可':'一括再出力の対象に選択できます';
     });
+    updateReexportControls();
+  }
+
+  function updateReexportControls(){
+    $('reexportSelectionSummary').textContent=`${state.reexportIds.size}件選択`;
+    $('bundleReexport').disabled=state.exporting||state.reexportIds.size===0;
   }
 
   async function loadHistory({showError=true,reset=true}={}){
@@ -332,6 +335,11 @@
       state.destinations.set(event.target.dataset.id,event.target.value);
       updateSelectionControls();
     }
+    if(event.target.matches('.reexport-check')){
+      const id=event.target.dataset.id;
+      if(event.target.checked)state.reexportIds.add(id);else state.reexportIds.delete(id);
+      updateReexportControls();
+    }
     if(event.target===$('selectAll')){
       state.selectedIds.clear();
       if(event.target.checked){
@@ -360,36 +368,31 @@
   });
   $('historyMore').addEventListener('click',()=>loadHistory({reset:false}));
 
-  async function exportCsv(carrier){
-    if(state.exporting)return;
-    const ids=selectedIdsForCarrier(carrier);
-    if(!ids.length){
-      notice(`${carrier==='yamato'?'ヤマト':'佐川'}に設定された注文を選択してください。`,true);
-      return;
-    }
+  async function downloadBundle(ids,reason=null){
+    if(state.exporting)return false;
     const overrides={};
     ids.forEach(id=>{
-      const order=state.orders.find(candidate=>candidate.order_id===id);
+      const order=state.allOrders.find(candidate=>candidate.order_id===id);
       const selected=state.destinations.get(id);
-      if(selected!==order.suggested_carrier){
+      if(selected&&selected!==order.suggested_carrier){
         overrides[id]=selected;
       }
     });
     setExportLoading(true);
     try{
-      const response=await fetch(`/api/export/${carrier}`,{
+      const response=await fetch('/api/export/bundle',{
         method:'POST',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({preview_id:state.previewId,order_ids:ids,overrides,reexport_reason:null}),
+        body:JSON.stringify({preview_id:state.previewId,order_ids:ids,overrides,reexport_reason:reason}),
       });
       if(!response.ok){
         const data=await response.json();
-        throw new Error(data.detail||'CSV生成に失敗しました');
+        throw new Error(data.detail||'ZIP生成に失敗しました');
       }
       const blob=await response.blob();
       const disposition=decodeURIComponent(response.headers.get('content-disposition')||'');
       const match=disposition.match(/filename\*=UTF-8''(.+)$/);
-      const filename=match?match[1]:`wakou_${carrier}.csv`;
+      const filename=match?match[1]:'ワコウ出荷データ.zip';
       const objectUrl=URL.createObjectURL(blob);
       const link=document.createElement('a');
       link.href=objectUrl;
@@ -399,6 +402,20 @@
       link.click();
       link.remove();
       setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+      return true;
+    }catch(error){
+      notice(error.message,true);
+      return false;
+    }finally{
+      setExportLoading(false);
+    }
+  }
+
+  async function exportBundle(){
+    const ids=[...state.selectedIds];
+    if(!ids.length)return;
+    const succeeded=await downloadBundle(ids);
+    if(succeeded){
       ids.forEach(id=>{
         state.selectedIds.delete(id);
         state.destinations.delete(id);
@@ -407,66 +424,29 @@
       state.orders=state.orders.filter(order=>!ids.includes(order.order_id));
       renderOrders();
       await loadHistory({showError:false});
-      notice(`${carrier==='yamato'?'ヤマト':'佐川'}CSV（${ids.length}件）を生成し、出力済み一覧へ移動しました。`);
-    }catch(error){
-      notice(error.message,true);
-    }finally{
-      setExportLoading(false);
+      notice(`ZIP一括出力（${ids.length}件）を生成し、出力済み一覧へ移動しました。`);
     }
   }
 
-  async function reexportCsv(record,order,carrier,rawReason){
-    if(state.exporting)return;
-    const reason=rawReason.trim();
+  async function reexportBundle(){
+    const selectedReason=document.querySelector('input[name="reexportReason"]:checked');
+    const reason=selectedReason?.value;
     if(!reason){
-      notice('再出力理由を入力してください。',true);
+      notice('再出力理由を選択してください。',true);
       return;
     }
-    const overrides={};
-    if(carrier!==order.suggested_carrier){
-      overrides[order.order_id]=carrier;
-    }
-    setExportLoading(true);
-    try{
-      const response=await fetch(`/api/export/${carrier}`,{
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          preview_id:state.previewId,
-          order_ids:[order.order_id],
-          overrides,
-          reexport_reason:reason,
-        }),
-      });
-      if(!response.ok){
-        const data=await response.json();
-        throw new Error(data.detail||'CSV再生成に失敗しました');
-      }
-      const blob=await response.blob();
-      const disposition=decodeURIComponent(response.headers.get('content-disposition')||'');
-      const match=disposition.match(/filename\*=UTF-8''(.+)$/);
-      const filename=match?match[1]:`wakou_${carrier}.csv`;
-      const objectUrl=URL.createObjectURL(blob);
-      const link=document.createElement('a');
-      link.href=objectUrl;
-      link.download=filename;
-      link.style.display='none';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
-      state.allOrders=state.allOrders.filter(candidate=>candidate.order_id!==order.order_id);
+    const ids=[...state.reexportIds];
+    const succeeded=await downloadBundle(ids,reason);
+    if(succeeded){
+      state.reexportIds.clear();
+      selectedReason.checked=false;
       await loadHistory({showError:false});
-      notice(`${record.order_number}を${carrier==='yamato'?'ヤマト':'佐川'}CSVとして再生成しました。`);
-    }catch(error){
-      notice(error.message,true);
-    }finally{
-      setExportLoading(false);
+      notice(`選択した${ids.length}件を同一ZIPで再出力しました。理由は各履歴に記録されました。`);
     }
   }
 
-  $('yamatoExport').addEventListener('click',()=>exportCsv('yamato'));
-  $('sagawaExport').addEventListener('click',()=>exportCsv('sagawa'));
+  $('bundleExport').addEventListener('click',exportBundle);
+  $('bundleReexport').addEventListener('click',reexportBundle);
 </script>
 </body>
 </html>

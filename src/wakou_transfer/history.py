@@ -9,6 +9,13 @@ from typing import Final
 
 from .domain import Carrier
 
+REEXPORT_REASONS: Final = (
+    "ブラウザ保存失敗",
+    "配送会社取込失敗",
+    "ファイル紛失・破損",
+    "内容確認のため",
+)
+
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS exports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,6 +88,8 @@ class ExportHistory:
         if not orders:
             return
         reason = reexport_reason.strip() if reexport_reason else None
+        if reason is not None and reason not in REEXPORT_REASONS:
+            raise ValueError("再出力理由は指定された固定理由から選択してください")
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             order_ids = [order_id for order_id, _, _ in orders]

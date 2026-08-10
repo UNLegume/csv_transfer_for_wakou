@@ -1,7 +1,6 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import unquote
 
 import httpx
 import pytest
@@ -60,11 +59,34 @@ def order(carrier: Carrier | None = Carrier.YAMATO) -> ShippingOrder:
     return ShippingOrder(
         order_id="gid://shopify/Order/1",
         order_number="#1673",
-        line_items=(LineItem(sku="SKU1", name="商品", quantity=1, carrier=carrier),),
+        line_items=(
+            LineItem(
+                sku="SKU1",
+                name="商品",
+                quantity=1,
+                carrier=carrier,
+                unit_price=Money(amount=Decimal("3030"), currency="JPY"),
+            ),
+        ),
         shipping_address=address,
         billing_address=address,
         total=Money(amount=Decimal("3030"), currency="JPY"),
         shipping_date=date(2026, 8, 4),
+        created_at=datetime.fromisoformat("2026-08-02T10:20:30+00:00"),
+        payment_gateway_names=("Shopify Payments",),
+        email="buyer@example.com",
+    )
+
+
+def order_with_non_cp932_billing_address() -> ShippingOrder:
+    result = order()
+    assert result.billing_address is not None
+    return result.model_copy(
+        update={
+            "billing_address": result.billing_address.model_copy(
+                update={"address1": "購入者住所😀"}
+            )
+        }
     )
 
 
@@ -136,14 +158,20 @@ async def test_index_serves_japanese_operation_screen(tmp_path: Path) -> None:
     assert response.status_code == 200
     assert "ワコウ送り状CSV変換" in response.text
     assert "Shopifyから注文取得" in response.text
-    assert "ヤマト候補を選択" in response.text
-    assert "佐川候補を選択" in response.text
+    assert "選択した注文をZIP一括ダウンロード" in response.text
+    assert "選択した注文をZIPで再出力" in response.text
     assert "未出力の注文" in response.text
     assert "出力済み一覧" in response.text
     assert "loadHistory" in response.text
     assert "selectedIds:new Set()" in response.text
-    assert "selectedIdsForCarrier" in response.text
+    assert "downloadBundle" in response.text
     assert "carrier-radio" in response.text
+    assert 'type="radio" name="reexportReason"' in response.text
+    assert 'id="reexportReason"' not in response.text
+    assert "ブラウザ保存失敗" in response.text
+    assert "配送会社取込失敗" in response.text
+    assert "ファイル紛失・破損" in response.text
+    assert "内容確認のため" in response.text
     assert "document.body.appendChild(link)" in response.text
     assert "setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)" in response.text
 
@@ -261,10 +289,53 @@ async def test_preview_fetches_orders_and_returns_decision(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
-async def test_export_returns_cp932_csv_and_records_history(tmp_path: Path) -> None:
-    fake = FakeShopifyClient((order(),))
-    history = ExportHistory(tmp_path / "history.sqlite3")
-    async with client_for(create_app(config(), fake, history)) as client:
+@pytest.mark.parametrize(
+    "broken_order",
+    [
+        order().model_copy(
+            update={
+                "line_items": (
+                    order().line_items[0].model_copy(update={"sku": "SKU😀", "name": "商品😀"}),
+                )
+            }
+        ),
+        order().model_copy(update={"email": "buyer😀@example.com"}),
+        order().model_copy(update={"payment_gateway_names": ("決済😀",)}),
+        order_with_non_cp932_billing_address(),
+    ],
+)
+async def test_preview_marks_non_cp932_sales_fields_as_unselectable_errors(
+    tmp_path: Path, broken_order: ShippingOrder
+) -> None:
+    app = create_app(
+        config(),
+        FakeShopifyClient((broken_order,)),
+        ExportHistory(tmp_path / "history.sqlite3"),
+    )
+    async with client_for(app) as client:
+        response = await client.post(
+            "/api/preview",
+            json={
+                "start_date": "2026-08-01",
+                "end_date": "2026-08-02",
+                "shipping_date": "2026-08-04",
+            },
+        )
+
+    assert response.status_code == 200
+    errors = response.json()["orders"][0]["errors"]
+    assert errors
+    assert all(error["code"] == "not_cp932" for error in errors)
+    assert "CP932で表現できない文字" in errors[0]["reason"]
+
+
+@pytest.mark.asyncio
+async def test_bundle_api_rejects_non_cp932_sales_field_with_422(tmp_path: Path) -> None:
+    broken = order().model_copy(update={"email": "buyer😀@example.com"})
+    app = create_app(
+        config(), FakeShopifyClient((broken,)), ExportHistory(tmp_path / "history.sqlite3")
+    )
+    async with client_for(app) as client:
         preview = (
             await client.post(
                 "/api/preview",
@@ -276,31 +347,20 @@ async def test_export_returns_cp932_csv_and_records_history(tmp_path: Path) -> N
             )
         ).json()
         response = await client.post(
-            "/api/export/yamato",
-            json={
-                "preview_id": preview["preview_id"],
-                "order_ids": ["gid://shopify/Order/1"],
-            },
+            "/api/export/bundle",
+            json={"preview_id": preview["preview_id"], "order_ids": [broken.order_id]},
         )
-        history_response = await client.get("/api/history")
 
-    assert response.status_code == 200
-    assert "送り状_ヤマト_20260804.csv" in unquote(response.headers["content-disposition"])
-    decoded = response.content.decode("cp932")
-    assert "お客様管理番号" in decoded
-    assert "1673" in decoded
-    assert history.exported_order_ids(["gid://shopify/Order/1"])
-    assert history_response.status_code == 200
-    assert history_response.json()["records"][0]["order_id"] == preview["orders"][0]["order_id"]
-    assert history_response.json()["records"][0]["order_number"] == "#1673"
-    assert history_response.json()["records"][0]["carrier"] == "yamato"
+    assert response.status_code == 422
+    assert "CP932で表現できない文字" in response.json()["detail"]
 
 
 @pytest.mark.asyncio
-async def test_duplicate_export_requires_reexport_reason(tmp_path: Path) -> None:
+async def test_legacy_carrier_export_endpoints_do_not_exist_or_record_history(
+    tmp_path: Path,
+) -> None:
     fake = FakeShopifyClient((order(),))
     history = ExportHistory(tmp_path / "history.sqlite3")
-    history.record("old", "gid://shopify/Order/1", "#1673", Carrier.YAMATO)
     async with client_for(create_app(config(), fake, history)) as client:
         preview = (
             await client.post(
@@ -312,88 +372,19 @@ async def test_duplicate_export_requires_reexport_reason(tmp_path: Path) -> None
                 },
             )
         ).json()
-        blocked = await client.post(
-            "/api/export/yamato",
-            json={
-                "preview_id": preview["preview_id"],
-                "order_ids": ["gid://shopify/Order/1"],
-            },
-        )
-        history_after_block = (await client.get("/api/history")).json()["records"]
-        allowed = await client.post(
-            "/api/export/yamato",
-            json={
-                "preview_id": preview["preview_id"],
-                "order_ids": ["gid://shopify/Order/1"],
-                "reexport_reason": "再送依頼のため",
-            },
-        )
-        history_after_reexport = (await client.get("/api/history")).json()["records"]
-
-    assert blocked.status_code == 409
-    assert "再出力理由" in blocked.json()["detail"]
-    assert len(history_after_block) == 1
-    assert allowed.status_code == 200
-    assert len(history_after_reexport) == 2
-    assert history_after_reexport[0]["order_id"] == "gid://shopify/Order/1"
-    assert history_after_reexport[0]["reexport_reason"] == "再送依頼のため"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("carrier", (Carrier.YAMATO, Carrier.SAGAWA))
-async def test_unconfigured_product_can_be_manually_routed_without_reason(
-    tmp_path: Path,
-    carrier: Carrier,
-) -> None:
-    fake = FakeShopifyClient((order(None),))
-    history = ExportHistory(tmp_path / "history.sqlite3")
-    async with client_for(create_app(config(), fake, history)) as client:
-        preview = (
+        responses = [
             await client.post(
-                "/api/preview",
+                f"/api/export/{carrier}",
                 json={
-                    "start_date": "2026-08-01",
-                    "end_date": "2026-08-02",
-                    "shipping_date": "2026-08-04",
+                    "preview_id": preview["preview_id"],
+                    "order_ids": ["gid://shopify/Order/1"],
                 },
             )
-        ).json()
-        allowed = await client.post(
-            f"/api/export/{carrier.value}",
-            json={
-                "preview_id": preview["preview_id"],
-                "order_ids": ["gid://shopify/Order/1"],
-                "overrides": {"gid://shopify/Order/1": carrier.value},
-            },
-        )
+            for carrier in ("yamato", "sagawa")
+        ]
+        history_response = await client.get("/api/history")
 
-    assert allowed.status_code == 200
-
-
-@pytest.mark.asyncio
-async def test_changing_an_automatically_assigned_carrier_does_not_require_reason(
-    tmp_path: Path,
-) -> None:
-    fake = FakeShopifyClient((order(Carrier.YAMATO),))
-    history = ExportHistory(tmp_path / "history.sqlite3")
-    async with client_for(create_app(config(), fake, history)) as client:
-        preview = (
-            await client.post(
-                "/api/preview",
-                json={
-                    "start_date": "2026-08-01",
-                    "end_date": "2026-08-02",
-                    "shipping_date": "2026-08-04",
-                },
-            )
-        ).json()
-        allowed = await client.post(
-            "/api/export/sagawa",
-            json={
-                "preview_id": preview["preview_id"],
-                "order_ids": ["gid://shopify/Order/1"],
-                "overrides": {"gid://shopify/Order/1": "sagawa"},
-            },
-        )
-
-    assert allowed.status_code == 200
+    assert [response.status_code for response in responses] == [404, 404]
+    assert not history.exported_order_ids(["gid://shopify/Order/1"])
+    assert history_response.status_code == 200
+    assert history_response.json()["records"] == []

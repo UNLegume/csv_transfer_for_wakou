@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -41,6 +41,9 @@ class BrowserOrderSource(OrderSource):
                 billing_address=order.billing_address,
                 total=order.total,
                 shipping_date=shipping_date,
+                created_at=order.created_at,
+                payment_gateway_names=order.payment_gateway_names,
+                email=order.email,
             )
             for order in self.orders
         )
@@ -72,12 +75,16 @@ def order(number: int, carrier: Carrier | None) -> ShippingOrder:
                 name=f"テスト商品{number}",
                 quantity=1,
                 carrier=carrier,
+                unit_price=Money(amount=Decimal("1000"), currency="JPY"),
             ),
         ),
         shipping_address=address,
         billing_address=address,
         total=Money(amount=Decimal("1000"), currency="JPY"),
         shipping_date=date(2026, 8, 7),
+        created_at=datetime.fromisoformat("2026-08-06T10:20:30+00:00"),
+        payment_gateway_names=("Shopify Payments",),
+        email="buyer@example.com",
     )
 
 
@@ -155,51 +162,45 @@ def test_mixed_export_preserves_selection_and_history_allows_reexport(
         page = context.new_page()
         page.goto(base_url)
 
-        assert page.evaluate(
-            "localDate(new Date('2026-08-06T00:30:00+09:00'))"
-        ) == "2026-08-06"
+        assert page.evaluate("localDate(new Date('2026-08-06T00:30:00+09:00'))") == "2026-08-06"
         fetch_orders(page)
 
-        page.locator("#selectAll").check()
-        expect(page.locator("#selectionSummary")).to_contain_text(
-            "3件選択（ヤマト 1・佐川 1・未指定 1）"
-        )
+        page.locator(".order-check").nth(0).check()
+        page.locator(".order-check").nth(1).check()
+        expect(page.locator("#selectionSummary")).to_contain_text("2件選択（ヤマト 1・佐川 1）")
         page.route("**/api/history?*", lambda route: route.abort())
         with page.expect_download():
-            page.locator("#sagawaExport").click()
+            page.locator("#bundleExport").click()
 
         expect(page.locator("#notice")).to_contain_text(
-            "佐川CSV（1件）を生成し、出力済み一覧へ移動しました。"
+            "ZIP一括出力（2件）を生成し、出力済み一覧へ移動しました。"
         )
         page.unroute("**/api/history?*")
 
-        expect(page.locator("#selectionSummary")).to_contain_text(
-            "2件選択（ヤマト 1・佐川 0・未指定 1）"
-        )
-        expect(page.locator("#yamatoExport")).to_be_enabled()
+        expect(page.locator("#selectionSummary")).to_contain_text("0件選択")
 
         with page.expect_response("**/api/history?*"):
             page.locator("#historyTab").click()
-        expect(page.locator("#historyCount")).to_have_text("1 / 1件")
+        expect(page.locator("#historyCount")).to_have_text("2 / 2件")
         expect(page.locator("#historyBody")).to_contain_text(
             "先にこの注文を含む対象期間の注文を取得"
         )
 
         page.locator("#pendingTab").click()
-        fetch_orders(page, expected_rows=2)
+        fetch_orders(page, expected_rows=1)
         with page.expect_response("**/api/history?*"):
             page.locator("#historyTab").click()
-        reason = page.get_by_label("#BROWSER002の再出力理由")
-        reason.fill("取込み失敗のため")
-        expect(reason).to_have_value("取込み失敗のため")
+        page.locator("#historyBody tr").filter(has_text="#BROWSER002").locator(
+            ".reexport-check"
+        ).check()
+        reason = page.get_by_label("配送会社取込失敗")
+        reason.check()
+        expect(reason).to_be_checked()
         with page.expect_download():
-            page.get_by_role("button", name="再出力", exact=True).click()
+            page.get_by_role("button", name="選択した注文をZIPで再出力").click()
 
-        expect(page.locator("#historyCount")).to_have_text("2 / 2件")
-        expect(page.locator("#historyBody")).to_contain_text("取込み失敗のため")
-        expect(page.locator("#historyBody")).to_contain_text(
-            "先にこの注文を含む対象期間の注文を取得"
-        )
+        expect(page.locator("#historyCount")).to_have_text("3 / 3件")
+        expect(page.locator("#historyBody")).to_contain_text("配送会社取込失敗")
         context.close()
         browser.close()
 
@@ -220,10 +221,9 @@ def test_export_buttons_are_locked_while_request_is_in_flight(tmp_path: Path) ->
             time.sleep(0.3)
             route.continue_()
 
-        page.route("**/api/export/yamato", delay_export)
-        page.locator("#yamatoExport").click(no_wait_after=True)
-        expect(page.locator("#yamatoExport")).to_be_disabled()
-        expect(page.locator("#sagawaExport")).to_be_disabled()
+        page.route("**/api/export/bundle", delay_export)
+        page.locator("#bundleExport").click(no_wait_after=True)
+        expect(page.locator("#bundleExport")).to_be_disabled()
         expect(page.locator("#notice")).to_contain_text("出力済み一覧へ移動", timeout=5_000)
         assert page.evaluate("state.exporting") is False
         context.close()
@@ -247,9 +247,9 @@ def test_unassigned_order_can_be_selected_without_change_reason(tmp_path: Path) 
         expect(page.locator("#overrideReason")).to_have_count(0)
 
         with page.expect_download():
-            page.locator("#yamatoExport").click()
+            page.locator("#bundleExport").click()
         expect(page.locator("#notice")).to_contain_text(
-            "ヤマトCSV（1件）を生成し、出力済み一覧へ移動しました。"
+            "ZIP一括出力（1件）を生成し、出力済み一覧へ移動しました。"
         )
         context.close()
         browser.close()
@@ -271,9 +271,9 @@ def test_automatically_assigned_carrier_can_be_changed_without_reason(tmp_path: 
         row.locator('input[type="checkbox"]').check()
 
         with page.expect_download():
-            page.locator("#sagawaExport").click()
+            page.locator("#bundleExport").click()
         expect(page.locator("#notice")).to_contain_text(
-            "佐川CSV（1件）を生成し、出力済み一覧へ移動しました。"
+            "ZIP一括出力（1件）を生成し、出力済み一覧へ移動しました。"
         )
         context.close()
         browser.close()
@@ -299,6 +299,6 @@ def test_history_search_reaches_an_export_older_than_first_page(tmp_path: Path) 
             page.locator("#historySearchButton").click()
         expect(page.locator("#historyCount")).to_have_text("1 / 1件")
         expect(page.locator("#historyBody")).to_contain_text("#BROWSER002")
-        expect(page.get_by_role("button", name="再出力", exact=True)).to_be_enabled()
+        expect(page.locator("#historyBody .reexport-check")).to_be_enabled()
         context.close()
         browser.close()

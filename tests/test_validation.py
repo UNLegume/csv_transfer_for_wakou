@@ -1,12 +1,16 @@
+from datetime import date, datetime
+from decimal import Decimal
+
 import pytest
 
 from wakou_transfer.config import CarrierFieldLimits
-from wakou_transfer.domain import Address, Carrier
+from wakou_transfer.domain import Address, Carrier, LineItem, Money, ShippingOrder
 from wakou_transfer.validation import (
     Severity,
     normalize_phone,
     normalize_postal_code,
     validate_address,
+    validate_sales_order,
 )
 
 
@@ -60,12 +64,89 @@ def test_blank_phone_is_optional_but_invalid_entered_phone_is_rejected() -> None
     )
     invalid_phone = blank_phone.model_copy(update={"phone": "12345"})
 
-    assert validate_address(
-        "1", blank_phone, Carrier.YAMATO, CarrierFieldLimits()
-    ) == ()
-    issues = validate_address(
-        "2", invalid_phone, Carrier.YAMATO, CarrierFieldLimits()
+    assert validate_address("1", blank_phone, Carrier.YAMATO, CarrierFieldLimits()) == ()
+    issues = validate_address("2", invalid_phone, Carrier.YAMATO, CarrierFieldLimits())
+    assert {(issue.field, issue.code) for issue in issues} == {("phone", "invalid_format")}
+
+
+def sales_order() -> ShippingOrder:
+    shipping = Address(
+        name="発送 太郎",
+        postal_code="0010001",
+        address1="北海道札幌市",
+        address2="中央区1",
+        phone="09012345678",
     )
-    assert {(issue.field, issue.code) for issue in issues} == {
-        ("phone", "invalid_format")
-    }
+    return ShippingOrder(
+        order_id="order-1",
+        order_number="#1",
+        line_items=(
+            LineItem(
+                sku="SKU-1",
+                name="商品",
+                quantity=1,
+                carrier=Carrier.YAMATO,
+                unit_price=Money(amount=Decimal("1000"), currency="JPY"),
+            ),
+        ),
+        shipping_address=shipping,
+        billing_address=shipping.model_copy(update={"name": "購入 花子"}),
+        total=Money(amount=Decimal("1000"), currency="JPY"),
+        shipping_date=date(2026, 8, 4),
+        created_at=datetime.fromisoformat("2026-08-02T10:20:30+00:00"),
+        payment_gateway_names=("Shopify Payments",),
+        email="buyer@example.com",
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "broken"),
+    [
+        ("order_number", lambda order: order.model_copy(update={"order_number": "#1😀"})),
+        (
+            "sku",
+            lambda order: order.model_copy(
+                update={"line_items": (order.line_items[0].model_copy(update={"sku": "SKU😀"}),)}
+            ),
+        ),
+        (
+            "item_name",
+            lambda order: order.model_copy(
+                update={"line_items": (order.line_items[0].model_copy(update={"name": "商品😀"}),)}
+            ),
+        ),
+        ("email", lambda order: order.model_copy(update={"email": "buyer😀@example.com"})),
+        (
+            "payment_gateway_names",
+            lambda order: order.model_copy(update={"payment_gateway_names": ("決済😀",)}),
+        ),
+        (
+            "billing_address",
+            lambda order: order.model_copy(
+                update={
+                    "billing_address": order.billing_address.model_copy(
+                        update={"address2": "中央区😀"}
+                    )
+                }
+            ),
+        ),
+        (
+            "shipping_address",
+            lambda order: order.model_copy(
+                update={
+                    "shipping_address": order.shipping_address.model_copy(update={"phone": "090😀"})
+                }
+            ),
+        ),
+    ],
+)
+def test_sales_validation_rejects_cp932_in_every_dynamic_string_group(
+    field: str,
+    broken: object,
+) -> None:
+    order = broken(sales_order())  # type: ignore[operator]
+
+    issues = validate_sales_order(order)
+
+    assert any(issue.field == field and issue.code == "not_cp932" for issue in issues)
+    assert all(issue.reason == "CP932で表現できない文字が含まれています" for issue in issues)

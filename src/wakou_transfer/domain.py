@@ -1,6 +1,6 @@
 """ShopifyやCSVの形式に依存しない配送ドメインモデル。"""
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 
@@ -25,17 +25,18 @@ class Address(DomainModel):
     phone: str
 
 
+class Money(DomainModel):
+    amount: Decimal = Field(ge=0)
+    currency: str = Field(min_length=3, max_length=3)
+
+
 class LineItem(DomainModel):
     sku: str
     name: str
     quantity: int = Field(gt=0)
     carrier: Carrier | None = None
     yamato_max_quantity: int | None = Field(default=None, gt=0)
-
-
-class Money(DomainModel):
-    amount: Decimal = Field(ge=0)
-    currency: str = Field(min_length=3, max_length=3)
+    unit_price: Money | None = None
 
 
 class ShippingOrder(DomainModel):
@@ -46,4 +47,6 @@ class ShippingOrder(DomainModel):
     billing_address: Address | None
     total: Money
     shipping_date: date
-
+    created_at: datetime | None = None
+    payment_gateway_names: tuple[str, ...] = ()
+    email: str = ""
