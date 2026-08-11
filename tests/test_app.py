@@ -289,6 +289,72 @@ async def test_preview_fetches_orders_and_returns_decision(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("carrier", [Carrier.YAMATO, Carrier.SAGAWA])
+async def test_blank_shipping_phone_is_unselectable_and_bundle_is_rejected(
+    tmp_path: Path, carrier: Carrier
+) -> None:
+    base_order = order(carrier)
+    blank_phone_order = base_order.model_copy(
+        update={
+            "shipping_address": base_order.shipping_address.model_copy(update={"phone": ""})
+        }
+    )
+    app = create_app(
+        config(),
+        FakeShopifyClient((blank_phone_order,)),
+        ExportHistory(tmp_path / "history.sqlite3"),
+    )
+    async with client_for(app) as client:
+        preview_response = await client.post(
+            "/api/preview",
+            json={
+                "start_date": "2026-08-01",
+                "end_date": "2026-08-02",
+                "shipping_date": "2026-08-04",
+            },
+        )
+        preview = preview_response.json()
+        export_response = await client.post(
+            "/api/export/bundle",
+            json={"preview_id": preview["preview_id"], "order_ids": [blank_phone_order.order_id]},
+        )
+
+    assert preview_response.status_code == 200
+    assert preview["orders"][0]["errors"] == [
+        {"field": "phone", "code": "required", "reason": "必須項目が未入力です"}
+    ]
+    assert export_response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_blank_billing_phone_remains_optional(tmp_path: Path) -> None:
+    valid_order = order()
+    assert valid_order.billing_address is not None
+    blank_billing_phone_order = valid_order.model_copy(
+        update={
+            "billing_address": valid_order.billing_address.model_copy(update={"phone": ""})
+        }
+    )
+    app = create_app(
+        config(),
+        FakeShopifyClient((blank_billing_phone_order,)),
+        ExportHistory(tmp_path / "history.sqlite3"),
+    )
+    async with client_for(app) as client:
+        response = await client.post(
+            "/api/preview",
+            json={
+                "start_date": "2026-08-01",
+                "end_date": "2026-08-02",
+                "shipping_date": "2026-08-04",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json()["orders"][0]["errors"] == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "broken_order",
     [

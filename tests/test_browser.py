@@ -89,7 +89,12 @@ def order(number: int, carrier: Carrier | None) -> ShippingOrder:
 
 
 @contextmanager
-def running_app(tmp_path: Path, *, seed_long_history: bool = False) -> Iterator[str]:
+def running_app(
+    tmp_path: Path,
+    *,
+    seed_long_history: bool = False,
+    orders: tuple[ShippingOrder, ...] | None = None,
+) -> Iterator[str]:
     history = ExportHistory(tmp_path / "browser-history.sqlite3")
     if seed_long_history:
         history.record(
@@ -108,11 +113,13 @@ def running_app(tmp_path: Path, *, seed_long_history: bool = False) -> Iterator[
     app = create_app(
         config(),
         BrowserOrderSource(
-            (
+            orders
+            if orders is not None
+            else (
                 order(1, Carrier.YAMATO),
                 order(2, Carrier.SAGAWA),
                 order(3, None),
-            )
+            ),
         ),
         history,
     )
@@ -147,6 +154,38 @@ def fetch_orders(page: Page, *, expected_rows: int = 3) -> None:
     page.locator("#shippingDate").fill("2026-08-07")
     page.get_by_role("button", name="Shopifyから注文取得").click()
     expect(page.locator("#ordersBody tr")).to_have_count(expected_rows)
+
+
+def test_blank_shipping_phone_orders_cannot_be_selected(tmp_path: Path) -> None:
+    blank_phone_orders = tuple(
+        order(number, carrier).model_copy(
+            update={
+                "shipping_address": order(number, carrier).shipping_address.model_copy(
+                    update={"phone": ""}
+                )
+            }
+        )
+        for number, carrier in ((1, Carrier.YAMATO), (2, Carrier.SAGAWA))
+    )
+    with (
+        running_app(tmp_path, orders=blank_phone_orders) as base_url,
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch(headless=True)
+        context = browser.new_context(
+            http_credentials={"username": "operator", "password": "test-secret"}
+        )
+        page = context.new_page()
+        page.goto(base_url)
+        fetch_orders(page, expected_rows=2)
+
+        expect(page.locator(".order-check")).to_have_count(2)
+        expect(page.locator(".order-check").nth(0)).to_be_disabled()
+        expect(page.locator(".order-check").nth(1)).to_be_disabled()
+        expect(page.locator("#ordersBody")).to_contain_text("必須項目が未入力です")
+        expect(page.locator("#bundleExport")).to_be_disabled()
+        context.close()
+        browser.close()
 
 
 def test_mixed_export_preserves_selection_and_history_allows_reexport(

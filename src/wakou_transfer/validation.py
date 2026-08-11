@@ -66,7 +66,8 @@ def validate_address(
         issues.append(ValidationIssue(order_number, field, reason, code, Severity.ERROR))
 
     address_text = f"{address.address1}{address.address2}"
-    required = {"name": address.name, "address": address_text}
+    phone = normalize_phone(address.phone)
+    required = {"name": address.name, "address": address_text, "phone": phone}
     for field, value in required.items():
         if not value:
             error(field, "required", "必須項目が未入力です")
@@ -75,7 +76,6 @@ def validate_address(
     if not re.fullmatch(r"\d{7}", postal_code):
         error("postal_code", "invalid_format", "郵便番号は7桁で入力してください")
 
-    phone = normalize_phone(address.phone)
     if phone and not re.fullmatch(r"0\d{9,10}", phone):
         error("phone", "invalid_format", "電話番号を国内形式の10桁または11桁で入力してください")
 

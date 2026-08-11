@@ -58,15 +58,15 @@ def test_valid_address_has_no_errors() -> None:
     assert validate_address("1", address, Carrier.YAMATO, CarrierFieldLimits()) == ()
 
 
-def test_blank_phone_is_optional_but_invalid_entered_phone_is_rejected() -> None:
+@pytest.mark.parametrize("carrier", [Carrier.YAMATO, Carrier.SAGAWA])
+def test_blank_phone_is_required(carrier: Carrier) -> None:
     blank_phone = Address(
         name="山田太郎", postal_code="001-0001", address1="北海道札幌市", phone=""
     )
-    invalid_phone = blank_phone.model_copy(update={"phone": "12345"})
 
-    assert validate_address("1", blank_phone, Carrier.YAMATO, CarrierFieldLimits()) == ()
-    issues = validate_address("2", invalid_phone, Carrier.YAMATO, CarrierFieldLimits())
-    assert {(issue.field, issue.code) for issue in issues} == {("phone", "invalid_format")}
+    issues = validate_address("1", blank_phone, carrier, CarrierFieldLimits())
+
+    assert {(issue.field, issue.code) for issue in issues} == {("phone", "required")}
 
 
 def sales_order() -> ShippingOrder:
