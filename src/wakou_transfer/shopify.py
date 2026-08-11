@@ -4,7 +4,7 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
@@ -68,8 +68,7 @@ _JAPANESE_PREFECTURE_NAMES: Final = (
     "沖縄県",
 )
 _JAPANESE_PREFECTURES: Final = {
-    f"JP-{index:02d}": name
-    for index, name in enumerate(_JAPANESE_PREFECTURE_NAMES, start=1)
+    f"JP-{index:02d}": name for index, name in enumerate(_JAPANESE_PREFECTURE_NAMES, start=1)
 }
 
 _STATUS_PATTERN = re.compile(r"^[a-z_]+$")
@@ -105,13 +104,17 @@ def build_order_search_query(
     end_date: date,
     *,
     financial_status: str = "paid",
-    fulfillment_status: str | None = None,
+    fulfillment_status: str | None = "unfulfilled",
     include_cancelled: bool = False,
 ) -> str:
     """Build Shopify's order-search expression without accepting query syntax."""
     if start_date > end_date:
         raise ValueError("start_date must be on or before end_date")
-    parts = [f"created_at:>={start_date.isoformat()}", f"created_at:<={end_date.isoformat()}"]
+    end_exclusive = end_date + timedelta(days=1)
+    parts = [
+        f"created_at:>={start_date.isoformat()}",
+        f"created_at:<{end_exclusive.isoformat()}",
+    ]
     parts.append(f"financial_status:{_normalise_status(financial_status, 'financial status')}")
     if fulfillment_status is not None:
         parts.append(
@@ -162,6 +165,7 @@ def resolve_delivery_metafields(
 _LINE_ITEM_FIELDS = f"""
   nodes {{
     id name quantity sku
+    originalUnitPriceSet {{ shopMoney {{ amount currencyCode }} }}
     variant {{
       carrier: metafield(
         namespace: \"{METAFIELD_NAMESPACE}\", key: \"{CARRIER_METAFIELD_KEY}\"
@@ -187,6 +191,7 @@ query Orders($query: String!, $after: String) {{
   orders(first: 100, after: $after, query: $query, sortKey: CREATED_AT) {{
     nodes {{
       id name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus
+      email paymentGatewayNames
       shippingAddress {{ name zip province provinceCode city address1 address2 phone }}
       billingAddress {{ name zip province provinceCode city address1 address2 phone }}
       currentTotalPriceSet {{ shopMoney {{ amount currencyCode }} }}
@@ -257,8 +262,7 @@ class ShopifyClient:
         client_secret = os.getenv("SHOPIFY_CLIENT_SECRET")
         if not token and not (client_id and client_secret):
             raise ValueError(
-                "Missing Shopify credentials: set SHOPIFY_CLIENT_ID and "
-                "SHOPIFY_CLIENT_SECRET"
+                "Missing Shopify credentials: set SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET"
             )
         version = api_version or os.getenv("SHOPIFY_API_VERSION", DEFAULT_API_VERSION)
         if version is None:  # pragma: no cover - os.getenv default makes this defensive only
@@ -279,7 +283,7 @@ class ShopifyClient:
         *,
         shipping_date: date,
         financial_status: str = "paid",
-        fulfillment_status: str | None = None,
+        fulfillment_status: str | None = "unfulfilled",
         include_cancelled: bool = False,
     ) -> tuple[ShippingOrder, ...]:
         search_query = build_order_search_query(
@@ -307,6 +311,8 @@ class ShopifyClient:
                 nodes = _sequence(connection.get("nodes"), "data.orders.nodes")
                 for raw_order in nodes:
                     order = _mapping(raw_order, "order")
+                    if order.get("shippingAddress") is None:
+                        continue
                     items_connection = _mapping(order.get("lineItems"), "order.lineItems")
                     raw_items = list(_sequence(items_connection.get("nodes"), "lineItems.nodes"))
                     page_info = _mapping(items_connection.get("pageInfo"), "lineItems.pageInfo")
@@ -323,12 +329,8 @@ class ShopifyClient:
                         next_connection = _mapping(
                             line_order.get("lineItems"), "data.order.lineItems"
                         )
-                        raw_items.extend(
-                            _sequence(next_connection.get("nodes"), "lineItems.nodes")
-                        )
-                        page_info = _mapping(
-                            next_connection.get("pageInfo"), "lineItems.pageInfo"
-                        )
+                        raw_items.extend(_sequence(next_connection.get("nodes"), "lineItems.nodes"))
+                        page_info = _mapping(next_connection.get("pageInfo"), "lineItems.pageInfo")
                         line_cursor = _cursor(page_info)
                     orders.append(_to_shipping_order(order, raw_items, shipping_date))
                 page_info = _mapping(connection.get("pageInfo"), "orders.pageInfo")
@@ -345,9 +347,7 @@ class ShopifyClient:
         if not self._client_id or not self._client_secret:  # pragma: no cover - constructor guard
             raise ShopifyHTTPError("Shopify client credentials are not configured")
         try:
-            async with httpx.AsyncClient(
-                transport=self._transport, timeout=self._timeout
-            ) as http:
+            async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout) as http:
                 response = await http.post(
                     self._token_url,
                     data={
@@ -430,6 +430,19 @@ def _integer(value: object, path: str) -> int:
     return value
 
 
+def _money(value: object, path: str) -> Money:
+    price_set = _mapping(value, path)
+    money = _mapping(price_set.get("shopMoney"), f"{path}.shopMoney")
+    try:
+        amount = Decimal(_string(money.get("amount"), f"{path}.amount"))
+    except (ValueError, ArithmeticError) as exc:
+        raise ShopifyGraphQLError(f"Invalid {path} amount") from exc
+    return Money(
+        amount=amount,
+        currency=_string(money.get("currencyCode"), f"{path}.currencyCode"),
+    )
+
+
 def _optional_metafield(parent: Mapping[str, Any], key: str) -> str | None:
     value = parent.get(key)
     if value is None:
@@ -447,17 +460,9 @@ def _cursor(page_info: Mapping[str, Any]) -> str | None:
 def _to_address(value: object, path: str) -> Address:
     raw = _mapping(value, path)
     raw_phone = raw.get("phone")
-    phone = (
-        ""
-        if "phone" in raw and raw_phone is None
-        else _string(raw_phone, f"{path}.phone")
-    )
+    phone = "" if "phone" in raw and raw_phone is None else _string(raw_phone, f"{path}.phone")
     province_code = raw.get("provinceCode")
-    province = (
-        _JAPANESE_PREFECTURES.get(province_code)
-        if isinstance(province_code, str)
-        else None
-    )
+    province = _JAPANESE_PREFECTURES.get(province_code) if isinstance(province_code, str) else None
     address1 = "".join(
         (
             province or str(raw.get("province") or ""),
@@ -493,18 +498,22 @@ def _to_line_item(value: object) -> LineItem:
         quantity=_integer(raw.get("quantity"), "lineItem.quantity"),
         carrier=resolved.carrier,
         yamato_max_quantity=resolved.max_quantity,
+        unit_price=_money(raw.get("originalUnitPriceSet"), "lineItem.originalUnitPriceSet"),
     )
 
 
 def _to_shipping_order(
     raw: Mapping[str, Any], raw_items: Sequence[object], shipping_date: date
 ) -> ShippingOrder:
-    price_set = _mapping(raw.get("currentTotalPriceSet"), "order.currentTotalPriceSet")
-    money = _mapping(price_set.get("shopMoney"), "order.currentTotalPriceSet.shopMoney")
     try:
-        amount = Decimal(_string(money.get("amount"), "order.total.amount"))
-    except (ValueError, ArithmeticError) as exc:
-        raise ShopifyGraphQLError("Invalid order total amount") from exc
+        created_at = datetime.fromisoformat(
+            _string(raw.get("createdAt"), "order.createdAt").replace("Z", "+00:00")
+        )
+    except ValueError as exc:
+        raise ShopifyGraphQLError("Invalid order createdAt") from exc
+    raw_gateways = _sequence(raw.get("paymentGatewayNames"), "order.paymentGatewayNames")
+    gateway_names = tuple(_string(value, "order.paymentGatewayNames[]") for value in raw_gateways)
+    raw_email = raw.get("email")
     billing = raw.get("billingAddress")
     return ShippingOrder(
         order_id=_string(raw.get("id"), "order.id"),
@@ -514,9 +523,9 @@ def _to_shipping_order(
         billing_address=(
             _to_address(billing, "order.billingAddress") if billing is not None else None
         ),
-        total=Money(
-            amount=amount,
-            currency=_string(money.get("currencyCode"), "order.total.currencyCode"),
-        ),
+        total=_money(raw.get("currentTotalPriceSet"), "order.currentTotalPriceSet"),
         shipping_date=shipping_date,
+        created_at=created_at,
+        payment_gateway_names=gateway_names,
+        email=raw_email if isinstance(raw_email, str) else "",
     )

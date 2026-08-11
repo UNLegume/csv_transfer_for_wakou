@@ -1,8 +1,10 @@
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from wakou_transfer.domain import Carrier
-from wakou_transfer.history import ExportHistory
+from wakou_transfer.history import REEXPORT_REASONS, ExportHistory
 
 
 def test_records_only_non_personal_export_metadata(tmp_path: Path) -> None:
@@ -49,9 +51,42 @@ def test_reexport_reason_is_required_for_an_existing_order(tmp_path: Path) -> No
         "order-1",
         "#1",
         Carrier.SAGAWA,
-        reexport_reason="CSVを紛失したため",
+        reexport_reason="ファイル紛失・破損",
     )
     assert len(history.list_recent()) == 2
+
+
+@pytest.mark.parametrize("reason", REEXPORT_REASONS)
+def test_history_persists_only_a_selected_fixed_reexport_reason(
+    tmp_path: Path, reason: str
+) -> None:
+    history = ExportHistory(tmp_path / f"{REEXPORT_REASONS.index(reason)}.sqlite3")
+    history.record("batch-1", "order-1", "#1", Carrier.YAMATO)
+    history.record(
+        "batch-2",
+        "order-1",
+        "#1",
+        Carrier.YAMATO,
+        reexport_reason=reason,
+    )
+
+    assert history.list_recent()[0].reexport_reason == reason
+
+
+def test_history_rejects_free_text_reexport_reason(tmp_path: Path) -> None:
+    history = ExportHistory(tmp_path / "history.sqlite3")
+    history.record("batch-1", "order-1", "#1", Carrier.YAMATO)
+
+    with pytest.raises(ValueError, match="固定理由"):
+        history.record(
+            "batch-2",
+            "order-1",
+            "#1",
+            Carrier.YAMATO,
+            reexport_reason="顧客 山田太郎 090-1234-5678",
+        )
+
+    assert len(history.list_recent()) == 1
 
 
 def test_batch_duplicate_check_is_atomic(tmp_path: Path) -> None:

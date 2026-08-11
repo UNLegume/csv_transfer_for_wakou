@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from .config import CarrierFieldLimits
-from .domain import Address, Carrier
+from .domain import Address, Carrier, ShippingOrder
 
 
 class Severity(StrEnum):
@@ -21,6 +21,23 @@ class ValidationIssue:
     reason: str
     code: str
     severity: Severity
+
+
+_NOT_CP932_REASON = "CP932で表現できない文字が含まれています"
+
+
+def _cp932_issue(order_number: str, field: str, value: str) -> ValidationIssue | None:
+    try:
+        value.encode("cp932")
+    except UnicodeEncodeError:
+        return ValidationIssue(
+            order_number,
+            field,
+            _NOT_CP932_REASON,
+            "not_cp932",
+            Severity.ERROR,
+        )
+    return None
 
 
 def normalize_postal_code(value: str) -> str:
@@ -74,12 +91,44 @@ def validate_address(
         ("name", address.name),
         ("address", address_text),
     ):
-        try:
-            value.encode("cp932")
-        except UnicodeEncodeError:
-            error(field, "not_cp932", "CP932で表現できない文字が含まれています")
+        issue = _cp932_issue(order_number, field, value)
+        if issue is not None:
+            issues.append(issue)
 
     return tuple(issues)
+
+
+def validate_sales_order(order: ShippingOrder) -> tuple[ValidationIssue, ...]:
+    """販売データCSVへ出力する可変文字列がCP932で表現可能か検証する。"""
+    fields = [
+        ("order_number", order.order_number.replace("#", "")),
+        ("email", order.email),
+        ("payment_gateway_names", ", ".join(order.payment_gateway_names)),
+    ]
+    fields.extend(("sku", item.sku) for item in order.line_items)
+    fields.extend(("item_name", item.name) for item in order.line_items)
+
+    # shipping の氏名・住所は送り状用 validate_address でも検証されるが、販売CSVは
+    # 郵便番号・電話番号も含むため、ここでは出力される住所列を漏れなく検証する。
+    for field, address in (
+        ("shipping_address", order.shipping_address),
+        ("billing_address", order.billing_address or order.shipping_address),
+    ):
+        fields.extend(
+            (
+                (field, address.name),
+                (field, normalize_postal_code(address.postal_code)),
+                (field, address.address1),
+                (field, address.address2),
+                (field, normalize_phone(address.phone)),
+            )
+        )
+
+    return tuple(
+        issue
+        for field, value in fields
+        if (issue := _cp932_issue(order.order_number, field, value)) is not None
+    )
 
 
 def has_errors(issues: tuple[ValidationIssue, ...]) -> bool:

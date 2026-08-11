@@ -14,13 +14,15 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
+from .bundle_export import export_bundle
 from .config import AppConfig, CarrierFieldLimits
 from .csv_export import export_sagawa_csv, export_yamato_csv
 from .domain import Carrier, ShippingOrder
-from .history import ExportHistory
+from .history import REEXPORT_REASONS, ExportHistory
 from .routing import RoutingDecision, route_order
+from .sales_export import SalesExportError, export_sales_csv
 from .shopify import ShopifyClient
-from .validation import Severity, ValidationIssue, validate_address
+from .validation import Severity, ValidationIssue, validate_address, validate_sales_order
 
 
 class OrderSource(Protocol):
@@ -120,6 +122,17 @@ def _preview_order(
             target,
             _limits(config, target),
         )
+    issues += validate_sales_order(order)
+    sales_errors: list[dict[str, str]] = []
+    if order.created_at is None:
+        sales_errors.append(
+            {"field": "created_at", "code": "required", "reason": "受注日がありません"}
+        )
+    for item in order.line_items:
+        if item.unit_price is None:
+            sales_errors.append(
+                {"field": "unit_price", "code": "required", "reason": "商品単価がありません"}
+            )
     return {
         "order_id": order.order_id,
         "order_number": order.order_number,
@@ -142,7 +155,8 @@ def _preview_order(
             {"field": issue.field, "code": issue.code, "reason": issue.reason}
             for issue in issues
             if issue.severity is Severity.ERROR
-        ],
+        ]
+        + sales_errors,
         "already_exported": order.order_id in already_exported,
     }
 
@@ -234,19 +248,19 @@ def create_app(
             "orders": [_preview_order(order, resolved_config, exported) for order in orders],
         }
 
-    @app.post("/api/export/{carrier}", dependencies=[Depends(require_auth)])
-    async def export(carrier: Carrier, request: ExportRequest) -> Response:
-        if carrier is Carrier.NEEDS_REVIEW:
-            raise HTTPException(422, "出力先はヤマトまたは佐川を指定してください")
+    @app.post("/api/export/bundle", dependencies=[Depends(require_auth)])
+    async def export_zip(request: ExportRequest) -> Response:
         batch = previews.get(request.preview_id)
         if batch is None:
             raise HTTPException(404, "プレビューが見つかりません。注文を再取得してください")
         requested = set(request.order_ids)
+        if len(requested) != len(request.order_ids):
+            raise HTTPException(422, "同じ注文が重複して選択されています")
         selected = [order for order in batch if order.order_id in requested]
         if len(selected) != len(requested):
             raise HTTPException(422, "プレビューに存在しない注文が含まれています")
 
-        output_orders: list[ShippingOrder] = []
+        routed: list[tuple[ShippingOrder, Carrier]] = []
         for order in selected:
             decision = _decision(order, resolved_config)
             override = request.overrides.get(order.order_id)
@@ -255,10 +269,9 @@ def create_app(
                     decision = decision.override(override)
                 except ValueError as exc:
                     raise HTTPException(422, str(exc)) from exc
-            if decision.carrier is Carrier.NEEDS_REVIEW:
+            carrier = decision.carrier
+            if carrier is Carrier.NEEDS_REVIEW:
                 raise HTTPException(422, f"{order.order_number}: 配送会社の確認が必要です")
-            if decision.carrier is not carrier:
-                raise HTTPException(422, f"{order.order_number}: 選択した配送会社と一致しません")
             issues = validate_address(
                 order.order_number,
                 order.shipping_address,
@@ -268,33 +281,59 @@ def create_app(
             errors = [issue for issue in issues if issue.severity is Severity.ERROR]
             if errors:
                 raise HTTPException(422, f"{order.order_number}: {errors[0].reason}")
-            output_orders.append(order)
+            sales_issues = validate_sales_order(order)
+            sales_errors = [issue for issue in sales_issues if issue.severity is Severity.ERROR]
+            if sales_errors:
+                raise HTTPException(422, f"{order.order_number}: {sales_errors[0].reason}")
+            if order.created_at is None:
+                raise HTTPException(422, f"{order.order_number}: 受注日がありません")
+            if any(item.unit_price is None for item in order.line_items):
+                raise HTTPException(422, f"{order.order_number}: 商品単価がありません")
+            assigned = order.model_copy(
+                update={
+                    "line_items": tuple(
+                        item.model_copy(update={"carrier": carrier}) for item in order.line_items
+                    )
+                }
+            )
+            routed.append((assigned, carrier))
 
-        already = export_history.exported_order_ids([order.order_id for order in output_orders])
+        already = export_history.exported_order_ids([order.order_id for order, _ in routed])
         reexport_reason = request.reexport_reason.strip() if request.reexport_reason else None
+        if reexport_reason is not None and reexport_reason not in REEXPORT_REASONS:
+            raise HTTPException(422, "再出力理由は指定された固定理由から選択してください")
         if already and not reexport_reason:
-            raise HTTPException(409, "出力済み注文です。再出力理由を入力してください")
+            raise HTTPException(409, "出力済み注文です。再出力理由を選択してください")
+        if already and len(already) != len(routed):
+            raise HTTPException(409, "未出力注文と再出力注文は同じZIPに混在できません")
+        if reexport_reason and not already:
+            raise HTTPException(422, "再出力理由は出力済み注文の再出力時だけ指定してください")
 
-        if carrier is Carrier.YAMATO:
-            body = export_yamato_csv(output_orders, resolved_config)
-            label = "ヤマト"
-        else:
-            body = export_sagawa_csv(output_orders, resolved_config)
-            label = "佐川"
+        yamato_orders = [order for order, carrier in routed if carrier is Carrier.YAMATO]
+        sagawa_orders = [order for order, carrier in routed if carrier is Carrier.SAGAWA]
+        try:
+            sales_csv = export_sales_csv(order for order, _ in routed)
+        except SalesExportError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        body, filename = export_bundle(
+            export_yamato_csv(yamato_orders, resolved_config) if yamato_orders else None,
+            export_sagawa_csv(sagawa_orders, resolved_config) if sagawa_orders else None,
+            sales_csv,
+        )
         batch_id = uuid4().hex
         try:
             export_history.record_batch(
                 batch_id,
-                [(order.order_id, order.order_number, carrier) for order in output_orders],
+                [(order.order_id, order.order_number, carrier) for order, carrier in routed],
                 reexport_reason=reexport_reason,
             )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        previews.remove_orders(request.preview_id, requested)
-        filename = f"送り状_{label}_{output_orders[0].shipping_date:%Y%m%d}.csv"
+        if not already:
+            previews.remove_orders(request.preview_id, requested)
         return Response(
             body,
-            media_type="text/csv; charset=shift_jis",
+            media_type="application/zip",
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
         )
 

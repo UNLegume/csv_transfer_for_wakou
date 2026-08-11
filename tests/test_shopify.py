@@ -44,6 +44,7 @@ def line_item(
         "name": f"商品{item_id}",
         "quantity": quantity,
         "sku": f"SKU-{item_id}",
+        "originalUnitPriceSet": {"shopMoney": {"amount": "600.25", "currencyCode": "JPY"}},
         "variant": {
             "carrier": metafield(carrier),
             "maxQuantity": metafield("2"),
@@ -69,11 +70,11 @@ def order_node(
         "displayFinancialStatus": "PAID",
         "displayFulfillmentStatus": "UNFULFILLED",
         "cancelledAt": None,
+        "email": "buyer@example.com",
+        "paymentGatewayNames": ["Shopify Payments"],
         "shippingAddress": address(),
         "billingAddress": address("山田 花子"),
-        "currentTotalPriceSet": {
-            "shopMoney": {"amount": "1200.50", "currencyCode": "JPY"}
-        },
+        "currentTotalPriceSet": {"shopMoney": {"amount": "1200.50", "currencyCode": "JPY"}},
         "lineItems": {
             "nodes": items,
             "pageInfo": {"hasNextPage": line_has_next, "endCursor": line_cursor},
@@ -171,7 +172,7 @@ def test_build_order_search_query_includes_dates_and_statuses() -> None:
         fulfillment_status="unfulfilled",
         include_cancelled=False,
     ) == (
-        "created_at:>=2026-08-01 created_at:<=2026-08-02 financial_status:paid "
+        "created_at:>=2026-08-01 created_at:<2026-08-03 financial_status:paid "
         "fulfillment_status:unfulfilled status:not_cancelled"
     )
 
@@ -236,10 +237,16 @@ async def test_fetch_orders_converts_shopify_data_and_uses_configured_version() 
     assert order.order_id == "gid://shopify/Order/1"
     assert order.order_number == "#0000123"
     assert order.shipping_date == date(2026, 8, 4)
+    assert order.created_at is not None
+    assert order.created_at.isoformat() == "2026-08-02T10:20:30+00:00"
+    assert order.payment_gateway_names == ("Shopify Payments",)
+    assert order.email == "buyer@example.com"
     assert order.shipping_address.address1 == "北海道札幌市中央区北1条1-1"
     assert order.line_items[0].carrier is Carrier.SAGAWA
     assert order.line_items[0].yamato_max_quantity == 2
     assert str(order.total.amount) == "1200.50"
+    assert order.line_items[0].unit_price is not None
+    assert str(order.line_items[0].unit_price.amount) == "600.25"
     assert responses.requests[0].url == (
         "https://example.myshopify.com/admin/api/2026-07/graphql.json"
     )
@@ -248,10 +255,25 @@ async def test_fetch_orders_converts_shopify_data_and_uses_configured_version() 
     assert 'namespace: "delivery", key: "carrier"' in query
     assert 'namespace: "delivery", key: "yamato_max_quantity"' in query
     assert "provinceCode" in query
+    assert "originalUnitPriceSet" in query
+    assert "paymentGatewayNames" in query
     variables = json.loads(responses.requests[0].content)["variables"]
     assert variables["query"] == (
-        "created_at:>=2026-08-01 created_at:<=2026-08-02 financial_status:paid "
-        "status:not_cancelled"
+        "created_at:>=2026-08-01 created_at:<2026-08-03 financial_status:paid "
+        "fulfillment_status:unfulfilled status:not_cancelled"
+    )
+
+
+def test_default_order_search_requires_unfulfilled_orders() -> None:
+    assert build_order_search_query(date(2026, 8, 1), date(2026, 8, 2)) == (
+        "created_at:>=2026-08-01 created_at:<2026-08-03 financial_status:paid "
+        "fulfillment_status:unfulfilled status:not_cancelled"
+    )
+
+
+def test_order_search_includes_the_whole_end_date_with_an_exclusive_next_day_bound() -> None:
+    assert build_order_search_query(date(2026, 8, 31), date(2026, 8, 31)).startswith(
+        "created_at:>=2026-08-31 created_at:<2026-09-01 "
     )
 
 
@@ -294,6 +316,39 @@ async def test_fetch_orders_keeps_missing_phone_for_address_validation() -> None
     assert orders[0].shipping_address.phone == ""
     assert orders[0].billing_address is not None
     assert orders[0].billing_address.phone == ""
+
+
+@pytest.mark.asyncio
+async def test_fetch_orders_excludes_orders_without_shipping_address() -> None:
+    node = order_node(
+        "gid://shopify/Order/no-shipping-address",
+        [line_item("1", carrier="yamato")],
+    )
+    node["shippingAddress"] = None
+    responses = Responses(
+        (
+            200,
+            {
+                "data": {
+                    "orders": {
+                        "nodes": [node],
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    }
+                }
+            },
+        )
+    )
+    client = ShopifyClient(
+        "example.myshopify.com",
+        "secret",
+        transport=httpx.MockTransport(responses),
+    )
+
+    orders = await client.fetch_orders(
+        date(2026, 8, 1), date(2026, 8, 2), shipping_date=date(2026, 8, 4)
+    )
+
+    assert orders == ()
 
 
 @pytest.mark.asyncio
